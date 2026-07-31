@@ -55,11 +55,35 @@ export default function YuklePage() {
   > | null>(null);
 
   const directoryInputRef = useRef<HTMLInputElement | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     // webkitdirectory/directory React'te tiplenmiş bir prop değil - elle ekliyoruz.
     directoryInputRef.current?.setAttribute("webkitdirectory", "");
     directoryInputRef.current?.setAttribute("directory", "");
+  }, []);
+
+  // Ekran otomatik kilitlenince (kısa süreli hareketsizlik zaman aşımı)
+  // tarama duruyor gibi görünmesin diye tarama sırasında ekranı uyanık
+  // tutuyoruz. NOT: bu sadece OTOMATİK kilitlenmeyi engeller - kullanıcı
+  // kilit tuşuna basarsa ya da uygulamadan çıkarsa taray��cılar arka plan
+  // sekmelerini yine de kısıtlar, bu web platformunun genel bir sınırı.
+  useEffect(() => {
+    const requestLock = async () => {
+      if (!("wakeLock" in navigator) || wakeLockRef.current) return;
+      try {
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
+      } catch {
+        // Desteklenmiyor ya da izin yoksa sessizce geç - taramayı engellemesin.
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible" && busyRef.current) requestLock();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, []);
 
   useEffect(() => {
@@ -76,40 +100,55 @@ export default function YuklePage() {
   const processItems = async (items: WorkItem[]) => {
     if (items.length === 0) return;
     setBusy(true);
+    busyRef.current = true;
     setSkippedCount(0);
     setTotalCount(items.length);
     setStatuses(items.map((it) => ({ name: it.file.name, stage: "bekliyor" })));
 
-    const existingKeys = await listSourceKeys();
-    let skipped = 0;
-
-    for (let i = 0; i < items.length; i++) {
-      const { file, sourceKey } = items[i];
-      if (sourceKey && existingKeys.has(sourceKey)) {
-        skipped++;
-        setStatuses((prev) =>
-          prev.map((s, idx) => (idx === i ? { ...s, stage: "tamam" } : s))
-        );
-        continue;
-      }
+    if ("wakeLock" in navigator) {
       try {
-        const track = await analyzeFile(file, (progress) => {
-          setStatuses((prev) =>
-            prev.map((s, idx) => (idx === i ? { ...s, stage: progress.stage } : s))
-          );
-        });
-        await addTrack({ ...track, sourceKey });
-        if (sourceKey) existingKeys.add(sourceKey);
-      } catch (err) {
-        setStatuses((prev) =>
-          prev.map((s, idx) =>
-            idx === i ? { ...s, stage: "hata", error: String(err) } : s
-          )
-        );
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
+      } catch {
+        // Desteklenmiyor ya da izin yoksa sessizce geç.
       }
     }
-    setSkippedCount(skipped);
-    setBusy(false);
+
+    try {
+      const existingKeys = await listSourceKeys();
+      let skipped = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const { file, sourceKey } = items[i];
+        if (sourceKey && existingKeys.has(sourceKey)) {
+          skipped++;
+          setStatuses((prev) =>
+            prev.map((s, idx) => (idx === i ? { ...s, stage: "tamam" } : s))
+          );
+          continue;
+        }
+        try {
+          const track = await analyzeFile(file, (progress) => {
+            setStatuses((prev) =>
+              prev.map((s, idx) => (idx === i ? { ...s, stage: progress.stage } : s))
+            );
+          });
+          await addTrack({ ...track, sourceKey });
+          if (sourceKey) existingKeys.add(sourceKey);
+        } catch (err) {
+          setStatuses((prev) =>
+            prev.map((s, idx) =>
+              idx === i ? { ...s, stage: "hata", error: String(err) } : s
+            )
+          );
+        }
+      }
+      setSkippedCount(skipped);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      wakeLockRef.current?.release().catch(() => {});
+      wakeLockRef.current = null;
+    }
   };
 
   const handleDirectoryPick = (fileList: FileList | null) => {
@@ -159,6 +198,13 @@ export default function YuklePage() {
           incelenip (sanatçı/albüm/tür ID3&apos;ten, tempo ve ruh hali sesten tahmin
           edilerek) otomatik indekslenir. Bu tahminler kesin değildir - Kütüphane
           sayfasından her zaman düzeltebilirsin.
+        </p>
+        <p className="text-xs text-neutral-400 mt-2">
+          Tarama sırasında ekranın otomatik kilitlenmesi engellenir, ama telefonu
+          elle kilitlersen ya da başka uygulamaya geçersen tarayıcılar arka plan
+          işlemini yine de duraklatabilir - bu telefonun/tarayıcının pil tasarrufu
+          kuralıdır. Yarıda kalırsa endişelenme: o ana kadar bulunan şarkılar zaten
+          kaydedilmiştir, aynı klasörü tekrar seçtiğinde sadece kalanlar işlenir.
         </p>
       </div>
 
