@@ -1,18 +1,46 @@
 // lib/folder-scan.ts
-// Telefondaki bir müzik klasörüne File System Access API ile BİR KEZ izin
-// alıp bu klasör referansını (handle) sakladığımız, sonraki her ziyarette
-// (izin hâlâ geçerliyse dokunmadan) yeniden tarayabildiğimiz mekanizma.
 //
-// ÖNEMLİ KISIT: Bu API sadece Chromium tabanlı tarayıcılarda (Android Chrome
-// dahil) var. iOS Safari'de hiç desteklenmiyor - bu bir uygulama eksikliği
-// değil, tarayıcı güvenlik modelinin bir parçası (bir web sitesi kullanıcı
-// izni olmadan cihazın tüm medya kütüphanesine asla erişemez). iOS'ta bu
-// yüzden dosya seçiciyle elle seçim kullanılmaya devam ediyor.
+// İki farklı "tüm klasörü seç" yolu var, çünkü hiçbiri tek başına her yerde
+// çalışmıyor:
+//
+// 1) `showDirectoryPicker` (File System Access API) - klasör referansını
+//    (handle) saklayıp sonradan sessizce yeniden tarayabiliyoruz, AMA sadece
+//    masaüstü Chrome/Edge'de var. Android Chrome'da bu API hiç yok (bilinen
+//    bir platform kısıtı - Android'in kendi dosya seçicisi bu API'nin
+//    beklediği "klasör" moduna sahip değil).
+// 2) `<input type="file" webkitdirectory>` - Android dahil Chrome'da klasör
+//    seçmeyi destekliyor (2025 itibarıyla Android'de de düzgün çalışıyor),
+//    AMA bir "handle" vermiyor - her tarama için kullanıcı klasörü tekrar
+//    seçmeli. Yine de kullanıcının asıl istediği şeyi karşılıyor: dosyaları
+//    tek tek değil, tüm klasörü tek seferde seçip hepsini otomatik indeksleme.
+//
+// İkisi de aynı `sourceKey` (göreli dosya yolu) tabanlı tekilleştirmeyi
+// kullanıyor, böylece klasör tekrar seçilse bile aynı şarkı ikinci kez
+// eklenmiyor.
 
 import { getSetting, setSetting } from "./db";
 
 const FOLDER_HANDLE_KEY = "musicFolderHandle";
-const AUDIO_EXTENSIONS = /\.(mp3|m4a|aac|flac|ogg|opus|wav|webm)$/i;
+export const AUDIO_EXTENSIONS = /\.(mp3|m4a|aac|flac|ogg|opus|wav|webm)$/i;
+
+export interface ScannedFile {
+  file: File;
+  sourceKey: string;
+}
+
+/**
+ * `<input type="file" webkitdirectory multiple>` ile seçilen bir klasördeki
+ * ses dosyalarını süzer. Android dahil tüm Chromium tarayıcılarında çalışan
+ * yol budur - kalıcı klasör hatırlama yok, ama tek seferde tüm klasörü verir.
+ */
+export function filesFromDirectoryPick(fileList: FileList): ScannedFile[] {
+  const results: ScannedFile[] = [];
+  for (const file of Array.from(fileList)) {
+    if (!AUDIO_EXTENSIONS.test(file.name)) continue;
+    results.push({ file, sourceKey: file.webkitRelativePath || file.name });
+  }
+  return results;
+}
 
 // Bu tipler henüz TypeScript'in dom lib'inde stabil değil - minimal tanım.
 interface FileSystemHandleLike {
@@ -63,11 +91,6 @@ export async function requestFolderPermission(
 ): Promise<FolderPermission> {
   if (!handle.requestPermission) return "granted";
   return (await handle.requestPermission({ mode: "read" })) as FolderPermission;
-}
-
-export interface ScannedFile {
-  file: File;
-  sourceKey: string;
 }
 
 async function* walk(
