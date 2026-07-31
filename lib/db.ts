@@ -9,6 +9,10 @@ export interface Track {
   id: string;
   blob: Blob;
   fileName: string;
+  // Klasör taramasıyla eklenen parçalar için tekrar taramada aynı dosyayı
+  // ikinci kez eklememek adına benzersiz bir kaynak anahtarı (göreli yol).
+  // Elle (dosya seçiciyle) yüklenenlerde undefined.
+  sourceKey?: string;
   title: string;
   artist: string;
   album: string;
@@ -31,23 +35,43 @@ interface MusicIndexDB extends DBSchema {
     value: Track;
     indexes: { "by-dateAdded": number };
   };
+  settings: {
+    key: string;
+    value: unknown;
+  };
 }
 
 const DB_NAME = "muzik-index";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise: Promise<IDBPDatabase<MusicIndexDB>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
     dbPromise = openDB<MusicIndexDB>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        const store = db.createObjectStore("tracks", { keyPath: "id" });
-        store.createIndex("by-dateAdded", "dateAdded");
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          const store = db.createObjectStore("tracks", { keyPath: "id" });
+          store.createIndex("by-dateAdded", "dateAdded");
+        }
+        if (oldVersion < 2) {
+          db.createObjectStore("settings");
+        }
       },
     });
   }
   return dbPromise;
+}
+
+/** Klasör bağlantısı gibi cihaza özel tekil ayarlar için basit anahtar-değer deposu. */
+export async function getSetting<T>(key: string): Promise<T | undefined> {
+  const db = await getDb();
+  return (await db.get("settings", key)) as T | undefined;
+}
+
+export async function setSetting(key: string, value: unknown): Promise<void> {
+  const db = await getDb();
+  await db.put("settings", value, key);
 }
 
 function makeId(): string {
@@ -101,4 +125,10 @@ export async function recordPlay(id: string): Promise<void> {
 export async function deleteTrack(id: string): Promise<void> {
   const db = await getDb();
   await db.delete("tracks", id);
+}
+
+/** Klasör taramasında zaten eklenmiş dosyaları atlamak için mevcut kaynak anahtarları. */
+export async function listSourceKeys(): Promise<Set<string>> {
+  const tracks = await listTracks();
+  return new Set(tracks.map((t) => t.sourceKey).filter((k): k is string => !!k));
 }
