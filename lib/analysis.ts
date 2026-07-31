@@ -12,6 +12,22 @@ export interface AnalysisProgress {
   stage: "etiket" | "ses-cozumleme" | "tempo" | "tamam";
 }
 
+/**
+ * Bazı dosyalarda (özellikle bulut senkronlu/yavaş depolamadan okunan
+ * klasörlerde) tek bir dosyanın okunması normalin çok üzerinde sürebiliyor.
+ * Bu, tüm taramayı dakikalarca kilitlemesin diye her aşamaya bir üst süre
+ * sınırı koyuyoruz - süre aşılırsa o aşama atlanır, tarama bir sonraki
+ * dosyaya geçer.
+ */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      setTimeout(() => reject(new Error(`${ms}ms zaman aşımı`)), ms);
+    }),
+  ]);
+}
+
 async function decodeAudio(file: File): Promise<AudioBuffer> {
   const arrayBuffer = await file.arrayBuffer();
   const AudioContextCtor =
@@ -61,7 +77,10 @@ export async function analyzeFile(
   let durationSec: number | null = null;
 
   try {
-    const metadata = await parseBlob(file);
+    const metadata = await withTimeout(
+      parseBlob(file, { skipCovers: true, skipPostHeaders: true }),
+      15_000
+    );
     const common = metadata.common;
     if (common.title) title = common.title;
     if (common.artist) artist = common.artist;
@@ -69,7 +88,8 @@ export async function analyzeFile(
     if (common.genre && common.genre.length > 0) genres = common.genre;
     if (metadata.format.duration) durationSec = Math.round(metadata.format.duration);
   } catch {
-    // ID3 etiketi okunamadı - dosya adına dayalı varsayılanlarla devam et.
+    // ID3 etiketi okunamadı ya da zaman aşımına uğradı - dosya adına dayalı
+    // varsayılanlarla devam et.
   }
 
   let energyScore: number | null = null;
@@ -77,16 +97,19 @@ export async function analyzeFile(
 
   try {
     onProgress?.({ stage: "ses-cozumleme" });
-    const audioBuffer = await decodeAudio(file);
+    const audioBuffer = await withTimeout(decodeAudio(file), 30_000);
     energyScore = computeRmsEnergy(audioBuffer);
     durationSec = durationSec ?? Math.round(audioBuffer.duration);
 
     onProgress?.({ stage: "tempo" });
-    const { bpm } = await guess(audioBuffer, { minTempo: 60, maxTempo: 200 });
+    const { bpm } = await withTimeout(
+      guess(audioBuffer, { minTempo: 60, maxTempo: 200 }),
+      15_000
+    );
     tempoBpm = Math.round(bpm);
   } catch {
-    // Ses çözümleme/tempo tahmini başarısız olursa (ör. desteklenmeyen format)
-    // sessizce atla - kullanıcı etiketleri elle girebilir.
+    // Ses çözümleme/tempo tahmini başarısız olursa (ör. desteklenmeyen format
+    // ya da zaman aşımı) sessizce atla - kullanıcı etiketleri elle girebilir.
   }
 
   onProgress?.({ stage: "tamam" });
