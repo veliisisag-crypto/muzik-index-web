@@ -3,6 +3,7 @@
 import { useState } from "react";
 import YouTubePlayer, { YouTubeQueueItem } from "@/components/YouTubePlayer";
 import { YouTubeSearchResult } from "@/app/api/youtube-search/route";
+import { useSpeechRecognition } from "@/hooks/useSpeechRecognition";
 
 export default function AramaPage() {
   const [query, setQuery] = useState("");
@@ -11,14 +12,13 @@ export default function AramaPage() {
   const [error, setError] = useState<string | null>(null);
   const [queue, setQueue] = useState<YouTubeQueueItem[]>([]);
 
-  const search = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
-    if (!q) return;
+  const search = async (q: string) => {
+    const trimmed = q.trim();
+    if (!trimmed) return;
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(q)}`);
+      const res = await fetch(`/api/youtube-search?q=${encodeURIComponent(trimmed)}`);
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Arama başarısız oldu");
@@ -32,6 +32,13 @@ export default function AramaPage() {
       setLoading(false);
     }
   };
+
+  const { supported: micSupported, listening, start, stop } = useSpeechRecognition(
+    (transcript) => {
+      setQuery(transcript);
+      search(transcript);
+    }
+  );
 
   // Tıklanan sonuçtan başlayıp aramadaki kalan sonuçlarla devam eden bir
   // kuyruk kurar - tek bir video değil, bir "liste" çalma deneyimi.
@@ -53,13 +60,31 @@ export default function AramaPage() {
         </p>
       </div>
 
-      <form onSubmit={search} className="flex items-center gap-2">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          search(query);
+        }}
+        className="flex items-center gap-2"
+      >
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Ör: tarkan kuzu kuzu"
           className="flex-1 min-w-0 px-4 py-3 rounded-full border border-neutral-300 focus:outline-none focus:border-violet-500"
         />
+        {micSupported && (
+          <button
+            type="button"
+            onClick={listening ? stop : start}
+            className={`w-12 h-12 shrink-0 rounded-full flex items-center justify-center text-xl transition-colors ${
+              listening ? "bg-red-500 text-white" : "bg-neutral-100 text-neutral-700"
+            }`}
+            aria-label="Sesli arama"
+          >
+            🎤
+          </button>
+        )}
         <button
           type="submit"
           disabled={loading}
