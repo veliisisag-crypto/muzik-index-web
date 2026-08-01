@@ -97,13 +97,34 @@ async function* walk(
   dir: FileSystemDirectoryHandleLike,
   prefix: string
 ): AsyncGenerator<ScannedFile> {
-  for await (const [name, entry] of dir.entries()) {
+  let entries: Array<[string, FileSystemHandleLike]>;
+  try {
+    entries = [];
+    for await (const entry of dir.entries()) entries.push(entry);
+  } catch {
+    // Bu klasöre erişilemedi (izin/İO hatası) - taramanın tamamını
+    // durdurmak yerine sadece bu klasörü atla, kardeş klasörler taranmaya
+    // devam etsin.
+    return;
+  }
+
+  for (const [name, entry] of entries) {
+    // sourceKey'i her iki tarama yolunda da aynı formatta üretmek için
+    // (webkitdirectory ile aynı: kökteki seçilen klasörün adı dahil) prefix'i
+    // scanFolder içinde handle.name ile başlatıyoruz - aksi halde bu yolla
+    // taranan ve webkitdirectory ile taranan aynı dosyalar farklı sourceKey
+    // alıp kütüphanede ikinci kez eklenir (çift kayıt).
     const path = prefix ? `${prefix}/${name}` : name;
-    if (entry.kind === "directory") {
-      yield* walk(entry as FileSystemDirectoryHandleLike, path);
-    } else if (AUDIO_EXTENSIONS.test(name)) {
-      const file = await (entry as FileSystemFileHandleLike).getFile();
-      yield { file, sourceKey: path };
+    try {
+      if (entry.kind === "directory") {
+        yield* walk(entry as FileSystemDirectoryHandleLike, path);
+      } else if (AUDIO_EXTENSIONS.test(name)) {
+        const file = await (entry as FileSystemFileHandleLike).getFile();
+        yield { file, sourceKey: path };
+      }
+    } catch {
+      // Bu tek dosya/alt klasör okunamadı - atla, taramanın devamını etkilemesin.
+      continue;
     }
   }
 }
@@ -113,7 +134,7 @@ export async function scanFolder(
   handle: FileSystemDirectoryHandleLike
 ): Promise<ScannedFile[]> {
   const results: ScannedFile[] = [];
-  for await (const found of walk(handle, "")) {
+  for await (const found of walk(handle, handle.name)) {
     results.push(found);
   }
   return results;

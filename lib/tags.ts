@@ -73,6 +73,31 @@ export const SYNONYMS: Record<string, string> = {
   "fransizca": "Fransızca",
 };
 
+// iTunes Search API'nin döndürdüğü (İngilizce) tür adlarını, elimizdeki
+// taksonomideki karşılığına eşler. Eşleşme bulunamazsa API'nin döndürdüğü ham
+// tür adı olduğu gibi serbest etiket olarak kullanılır (bkz. lib/metadata-lookup.ts).
+const REMOTE_GENRE_MAP: Record<string, string> = {
+  "hip-hop/rap": "rap",
+  "hip hop/rap": "rap",
+  "hip-hop": "rap",
+  rap: "rap",
+  pop: "pop",
+  rock: "rock",
+  "alternative": "rock",
+  metal: "metal",
+  classical: "klasik",
+  jazz: "caz",
+  electronic: "elektronik",
+  dance: "elektronik",
+  latin: "salsa",
+  "world": "halk müziği",
+};
+
+export function mapRemoteGenre(genre: string): string {
+  const key = genre.toLowerCase().trim();
+  return REMOTE_GENRE_MAP[key] ?? genre;
+}
+
 export function normalizeText(input: string): string {
   return input.toLocaleLowerCase("tr-TR").trim().replace(/\s+/g, " ");
 }

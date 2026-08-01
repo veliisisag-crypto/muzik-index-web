@@ -7,9 +7,11 @@
 import { parseBlob } from "music-metadata";
 import { guess } from "web-audio-beat-detector";
 import type { NewTrack } from "./db";
+import { parseFileNameHints, lookupTrackMetadata } from "./metadata-lookup";
+import { mapRemoteGenre } from "./tags";
 
 export interface AnalysisProgress {
-  stage: "etiket" | "ses-cozumleme" | "tempo" | "tamam";
+  stage: "etiket" | "internet-arama" | "ses-cozumleme" | "tempo" | "tamam";
 }
 
 /**
@@ -56,13 +58,19 @@ function computeRmsEnergy(buffer: AudioBuffer): number {
   return Math.max(0, Math.min(100, Math.round(rms * 250)));
 }
 
+/**
+ * Eskiden enerji/tempo net bir eşiğe uymayan HER şarkı "hareketli" varsayılan
+ * kutusuna düşüyordu (else dalı) - bu da pratikte kütüphanedeki her şeyin
+ * "hareketli" etiketlenmesine yol açıyordu. Artık sadece gerçekten güçlü bir
+ * sinyal varsa (belirgin yüksek ya da belirgin düşük enerji+tempo) bir öneri
+ * yapıyoruz; aradaki belirsiz bölge için hiçbir mood dayatmıyoruz - kullanıcı
+ * Kütüphane sayfasından elle etiketleyebilir.
+ */
 function guessMoods(energyScore: number | null, tempoBpm: number | null): string[] {
   if (energyScore === null || tempoBpm === null) return [];
-  const moods: string[] = [];
-  if (energyScore >= 65 && tempoBpm >= 110) moods.push("enerjik", "kıpır kıpır");
-  else if (energyScore <= 35 && tempoBpm <= 95) moods.push("sakin", "romantik");
-  else moods.push("hareketli");
-  return moods;
+  if (energyScore >= 60 || tempoBpm >= 125) return ["enerjik", "kıpır kıpır"];
+  if (energyScore <= 30 && tempoBpm <= 90) return ["sakin", "romantik"];
+  return [];
 }
 
 export async function analyzeFile(
@@ -90,6 +98,24 @@ export async function analyzeFile(
   } catch {
     // ID3 etiketi okunamadı ya da zaman aşımına uğradı - dosya adına dayalı
     // varsayılanlarla devam et.
+  }
+
+  // ID3 sanatçı ya da tür vermediyse, dosya adından ("Sanatçı - Parça Adı"
+  // kalıbı) tahmin çıkarıp iTunes Search API'den (anahtar gerektirmeyen
+  // herkese açık kaynak) tamamlamaya çalış. Ritim/tempo bu API'de yok - o
+  // aşağıda ses dosyasının kendisinden tahmin ediliyor.
+  if (!artist || genres.length === 0) {
+    onProgress?.({ stage: "internet-arama" });
+    const hints = parseFileNameHints(file.name);
+    const remote = await lookupTrackMetadata({
+      artist: artist || hints.artist,
+      title: title || hints.title,
+    });
+    if (remote) {
+      if (!artist && remote.artist) artist = remote.artist;
+      if (!album && remote.album) album = remote.album;
+      if (genres.length === 0 && remote.genre) genres = [mapRemoteGenre(remote.genre)];
+    }
   }
 
   let energyScore: number | null = null;

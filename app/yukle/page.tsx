@@ -23,6 +23,7 @@ interface FileStatus {
 const STAGE_LABELS: Record<FileStatus["stage"], string> = {
   bekliyor: "Bekliyor",
   etiket: "Etiketler okunuyor...",
+  "internet-arama": "Sanatçı/tür internetten aranıyor...",
   "ses-cozumleme": "Ses çözümleniyor...",
   tempo: "Tempo tahmin ediliyor...",
   tamam: "Tamamlandı",
@@ -162,15 +163,17 @@ export default function YuklePage() {
   };
 
   const connectFolder = async () => {
+    let handle: Awaited<ReturnType<typeof pickMusicFolder>>;
     try {
-      const handle = await pickMusicFolder();
-      setFolderHandle(handle);
-      setFolderState({ kind: "connected", name: handle.name, permission: "granted" });
-      const found = await scanFolder(handle);
-      await processItems(found);
+      handle = await pickMusicFolder();
     } catch {
-      // Kullanıcı klasör seçimini iptal etti - sessizce geç.
+      // Kullanıcı klasör seçim penceresini iptal etti - sessizce geç.
+      return;
     }
+    setFolderHandle(handle);
+    setFolderState({ kind: "connected", name: handle.name, permission: "granted" });
+    const found = await scanFolder(handle);
+    await processItems(found);
   };
 
   const rescanFolder = async () => {
@@ -195,7 +198,8 @@ export default function YuklePage() {
         <h1 className="text-xl font-semibold mb-1">Müzik Yükle</h1>
         <p className="text-sm text-neutral-500">
           Tüm müzik klasörünü tek seferde seç - içindeki her ses dosyası tek tek
-          incelenip (sanatçı/albüm/tür ID3&apos;ten, tempo ve ruh hali sesten tahmin
+          incelenip (sanatçı/albüm/tür önce ID3&apos;ten, eksikse dosya adından
+          çözümlenip internetten tamamlanarak; tempo ve ruh hali sesten tahmin
           edilerek) otomatik indekslenir. Bu tahminler kesin değildir - Kütüphane
           sayfasından her zaman düzeltebilirsin.
         </p>
