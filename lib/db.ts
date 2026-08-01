@@ -132,3 +132,15 @@ export async function listSourceKeys(): Promise<Set<string>> {
   const tracks = await listTracks();
   return new Set(tracks.map((t) => t.sourceKey).filter((k): k is string => !!k));
 }
+
+/**
+ * Kütüphanedeki TÜM parçaları siler (klasör bağlantısı/ayarlar etkilenmez).
+ * Eski/yanlış analiz edilmiş bir kütüphaneyi tamamen sıfırlayıp aynı klasörü
+ * yeniden taratmak için kullanılır - dedup mekanizması sourceKey'i zaten
+ * kütüphanede var sayıp eski (hatalı) kayıtları bir daha işlemediğinden, bu
+ * tek gerçek "yeniden başlat" yolu.
+ */
+export async function clearLibrary(): Promise<void> {
+  const db = await getDb();
+  await db.clear("tracks");
+}

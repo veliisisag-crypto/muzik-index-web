@@ -98,6 +98,36 @@ export function mapRemoteGenre(genre: string): string {
   return REMOTE_GENRE_MAP[key] ?? genre;
 }
 
+// Ses çözümlemesi (enerji/tempo) net bir mood sinyali vermediğinde (ör. orta
+// tempolu bir parça) tamamen etiketsiz bırakmak yerine, türe dayalı kaba bir
+// öneri sunuyoruz. Bu da kesin değil - sadece enerji/tempo sinyali yokken
+// devreye giren ikinci bir tahmin katmanı.
+const GENRE_MOOD_HINTS: Record<string, string[]> = {
+  pop: ["neşeli"],
+  rock: ["enerjik"],
+  hardrock: ["enerjik", "kıpır kıpır"],
+  metal: ["enerjik"],
+  rap: ["enerjik"],
+  klasik: ["sakin"],
+  caz: ["sakin", "romantik"],
+  elektronik: ["enerjik", "kıpır kıpır"],
+  salsa: ["enerjik", "kıpır kıpır"],
+  bachata: ["romantik"],
+  tango: ["romantik"],
+  arabesk: ["hüzünlü"],
+  "halk müziği": ["nostaljik"],
+  türkü: ["nostaljik"],
+};
+
+/** Verilen tür listesinden ilk eşleşen tür için mood önerisi döner, yoksa []. */
+export function moodHintForGenres(genres: string[]): string[] {
+  for (const genre of genres) {
+    const hint = GENRE_MOOD_HINTS[genre.toLowerCase().trim()];
+    if (hint) return hint;
+  }
+  return [];
+}
+
 export function normalizeText(input: string): string {
   return input.toLocaleLowerCase("tr-TR").trim().replace(/\s+/g, " ");
 }

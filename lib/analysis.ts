@@ -8,7 +8,8 @@ import { parseBlob } from "music-metadata";
 import { guess } from "web-audio-beat-detector";
 import type { NewTrack } from "./db";
 import { parseFileNameHints, lookupTrackMetadata } from "./metadata-lookup";
-import { mapRemoteGenre } from "./tags";
+import { mapRemoteGenre, moodHintForGenres } from "./tags";
+import { mapIsoLanguageCode, guessLanguage } from "./language-guess";
 
 export interface AnalysisProgress {
   stage: "etiket" | "internet-arama" | "ses-cozumleme" | "tempo" | "tamam";
@@ -83,6 +84,7 @@ export async function analyzeFile(
   let album = "";
   let genres: string[] = [];
   let durationSec: number | null = null;
+  let language: string | null = null;
 
   try {
     const metadata = await withTimeout(
@@ -95,6 +97,7 @@ export async function analyzeFile(
     if (common.album) album = common.album;
     if (common.genre && common.genre.length > 0) genres = common.genre;
     if (metadata.format.duration) durationSec = Math.round(metadata.format.duration);
+    language = mapIsoLanguageCode(common.language);
   } catch {
     // ID3 etiketi okunamadı ya da zaman aşımına uğradı - dosya adına dayalı
     // varsayılanlarla devam et.
@@ -116,6 +119,10 @@ export async function analyzeFile(
       if (!album && remote.album) album = remote.album;
       if (genres.length === 0 && remote.genre) genres = [mapRemoteGenre(remote.genre)];
     }
+  }
+
+  if (!language) {
+    language = guessLanguage(`${title} ${artist} ${album}`, genres);
   }
 
   let energyScore: number | null = null;
@@ -140,6 +147,11 @@ export async function analyzeFile(
 
   onProgress?.({ stage: "tamam" });
 
+  // Enerji/tempodan net bir mood sinyali çıkmadıysa (belirsiz orta bölge),
+  // tamamen etiketsiz bırakmak yerine türe dayalı kaba bir öneriyle tamamla.
+  const moods = guessMoods(energyScore, tempoBpm);
+  if (moods.length === 0) moods.push(...moodHintForGenres(genres));
+
   return {
     blob: file,
     fileName: file.name,
@@ -147,8 +159,8 @@ export async function analyzeFile(
     artist,
     album,
     genres,
-    moods: guessMoods(energyScore, tempoBpm),
-    language: null,
+    moods,
+    language,
     tempoBpm,
     energyScore,
     durationSec,
