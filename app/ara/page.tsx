@@ -55,8 +55,8 @@ export default function AramaPage() {
       <div>
         <h1 className="text-xl font-semibold mb-1">YouTube&apos;da Ara</h1>
         <p className="text-sm text-neutral-500">
-          Şarkı/sanatçı ara, sonuçlardan birine tıkla - YouTube&apos;un resmi
-          oynatıcısıyla çalınır (indirme yapılmaz).
+          Şarkı/sanatçı ara, sonuçlardan birine tıkla - ses doğrudan akış
+          olarak çalınır (dosya olarak indirilmez).
         </p>
       </div>
 

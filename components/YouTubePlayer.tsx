@@ -1,9 +1,14 @@
 "use client";
 
-// YouTube'un resmi IFrame Player API'siyle (indirme yok, sadece resmi gömülü
-// oynatıcı) bir kuyruktaki videoları art arda çalar. Video bir bittiğinde
-// (onStateChange -> ENDED) otomatik olarak kuyruktaki sıradaki videoya geçer -
-// tıpkı yerel kütüphane çalarındaki (components/Player.tsx) davranış gibi.
+// MYT Müzik'in kullandığı yöntemin aynısı: resmi YouTube embed/iframe
+// oynatıcısı YOK. Bunun yerine sunucudaki /api/stream/[videoId] rotası
+// YouTube'un iç API'si (InnerTube) üzerinden ses-only stream'i çözüp bir
+// <audio> kaynağı olarak sunuyor, biz de onu doğrudan çalıyoruz.
+//
+// Bu yöntem YouTube'un resmi olarak izin verdiği erişimin dışında - YouTube
+// imza/şifre çözme algoritmasını değiştirdiğinde ya da bot doğrulaması
+// zorunlu kıldığında akış bozulabilir (bkz. app/api/stream/[videoId]/route.ts
+// başındaki not).
 
 import { useEffect, useRef, useState, useCallback } from "react";
 
@@ -13,72 +18,16 @@ export interface YouTubeQueueItem {
   channelTitle: string;
 }
 
-interface YTPlayerLike {
-  loadVideoById: (videoId: string) => void;
-  playVideo: () => void;
-  pauseVideo: () => void;
-  destroy: () => void;
-}
-
-interface YTPlayerEventLike {
-  data: number;
-}
-
-interface YTNamespaceLike {
-  Player: new (
-    element: HTMLElement,
-    options: {
-      videoId?: string;
-      width?: string | number;
-      height?: string | number;
-      playerVars?: Record<string, number | string>;
-      events?: {
-        onReady?: () => void;
-        onStateChange?: (event: YTPlayerEventLike) => void;
-      };
-    }
-  ) => YTPlayerLike;
-  PlayerState: { ENDED: number; PLAYING: number; PAUSED: number };
-}
-
-declare global {
-  interface Window {
-    YT?: YTNamespaceLike;
-    onYouTubeIframeAPIReady?: () => void;
-  }
-}
-
-let iframeApiLoadPromise: Promise<YTNamespaceLike> | null = null;
-
-/** youtube.com/iframe_api script'ini sayfada bir kez yükler, sonraki çağrılarda aynı promise'i döner. */
-function loadIframeApi(): Promise<YTNamespaceLike> {
-  if (window.YT) return Promise.resolve(window.YT);
-  if (iframeApiLoadPromise) return iframeApiLoadPromise;
-
-  iframeApiLoadPromise = new Promise((resolve) => {
-    const previous = window.onYouTubeIframeAPIReady;
-    window.onYouTubeIframeAPIReady = () => {
-      previous?.();
-      resolve(window.YT!);
-    };
-    const script = document.createElement("script");
-    script.src = "https://www.youtube.com/iframe_api";
-    document.head.appendChild(script);
-  });
-  return iframeApiLoadPromise;
-}
-
 interface YouTubePlayerProps {
   queue: YouTubeQueueItem[];
 }
 
 export default function YouTubePlayer({ queue }: YouTubePlayerProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<YTPlayerLike | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [prevQueue, setPrevQueue] = useState(queue);
   const [index, setIndex] = useState(0);
-  const [ready, setReady] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (queue !== prevQueue) {
     setPrevQueue(queue);
@@ -96,48 +45,20 @@ export default function YouTubePlayer({ queue }: YouTubePlayerProps) {
   }, [queue.length]);
 
   const togglePlay = useCallback(() => {
-    if (isPlaying) playerRef.current?.pauseVideo();
-    else playerRef.current?.playVideo();
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isPlaying) audio.pause();
+    else audio.play().catch(() => setError("Oynatma başlatılamadı"));
   }, [isPlaying]);
 
-  // Oynatıcıyı bir kez oluştur.
+  // Aktif video değiştiğinde stream kaynağını güncelle ve çalmaya başla.
   useEffect(() => {
-    if (!containerRef.current) return;
-    let destroyed = false;
-    loadIframeApi().then((YT) => {
-      if (destroyed || !containerRef.current) return;
-      playerRef.current = new YT.Player(containerRef.current, {
-        width: "100%",
-        height: "220",
-        playerVars: { playsinline: 1, autoplay: 1 },
-        events: {
-          // ÖNEMLİ: oynatıcı nesnesi `new YT.Player(...)` döner dönmez hazır
-          // DEĞİLDİR - iframe içindeki gerçek oynatıcı henüz yüklenmemiş
-          // olabilir. `loadVideoById` gibi komutları onReady'den ÖNCE
-          // göndermek sessizce yok sayılıyor (bu yüzden hiçbir şey çalmıyordu).
-          // Hazır olduğunu buradan öğrenip `ready`'i ancak o zaman true yapıyoruz.
-          onReady: () => setReady(true),
-          onStateChange: (event) => {
-            if (event.data === YT.PlayerState.ENDED) goNext();
-            setIsPlaying(event.data === YT.PlayerState.PLAYING);
-          },
-        },
-      });
-    });
-    return () => {
-      destroyed = true;
-      playerRef.current?.destroy();
-      playerRef.current = null;
-    };
-    // Kuyruk/goNext değiştiğinde oynatıcıyı yeniden kurmuyoruz - sadece video
-    // değiştiğinde loadVideoById ile güncelliyoruz (aşağıdaki effect).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // Aktif video değiştiğinde oynatıcıyı güncelle.
-  useEffect(() => {
-    if (!ready || !current || !playerRef.current) return;
-    playerRef.current.loadVideoById(current.videoId);
+    const audio = audioRef.current;
+    if (!audio || !current) return;
+    setError(null);
+    audio.src = `/api/stream/${current.videoId}`;
+    audio.load();
+    audio.play().catch(() => setError("Oynatma başlatılamadı - sonraki şarkıya geçmeyi dene"));
 
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
@@ -145,7 +66,7 @@ export default function YouTubePlayer({ queue }: YouTubePlayerProps) {
         artist: current.channelTitle,
       });
     }
-  }, [ready, current]);
+  }, [current]);
 
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
@@ -163,14 +84,24 @@ export default function YouTubePlayer({ queue }: YouTubePlayerProps) {
 
   return (
     <div className="rounded-2xl border border-neutral-200 p-4 flex flex-col gap-3">
-      <div className="rounded-xl overflow-hidden bg-black">
-        <div ref={containerRef} />
-      </div>
+      <audio
+        ref={audioRef}
+        onEnded={goNext}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+        onError={() => setError("Bu şarkı çalınamadı - sonraki şarkıya geçmeyi dene")}
+      />
 
       {current && (
         <div>
           <div className="font-semibold text-base truncate">{current.title}</div>
           <div className="text-sm text-neutral-500 truncate">{current.channelTitle}</div>
+        </div>
+      )}
+
+      {error && (
+        <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+          {error}
         </div>
       )}
 
