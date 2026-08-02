@@ -36,56 +36,58 @@ export async function GET(
     return NextResponse.json({ error: "Geçersiz video ID" }, { status: 400 });
   }
 
-  const yt = await getInnertubeClient().catch(() => null);
-  if (!yt) {
-    return NextResponse.json({ error: "YouTube istemcisi başlatılamadı" }, { status: 502 });
-  }
+  try {
+    const yt = await getInnertubeClient();
+    const info = await yt.getInfo(videoId, { client: "IOS" });
 
-  const info = await yt.getInfo(videoId, { client: "IOS" }).catch(() => null);
-  if (!info) {
-    return NextResponse.json({ error: "Video bilgisi alınamadı" }, { status: 502 });
-  }
+    if (info.playability_status?.status !== "OK") {
+      return NextResponse.json(
+        { error: info.playability_status?.reason ?? "Video çalınamıyor" },
+        { status: 403 }
+      );
+    }
 
-  if (info.playability_status?.status !== "OK") {
-    return NextResponse.json(
-      { error: info.playability_status?.reason ?? "Video çalınamıyor" },
-      { status: 403 }
-    );
-  }
+    let format;
+    try {
+      format = info.chooseFormat({ type: "audio", quality: "best", client: "IOS" });
+    } catch (err) {
+      console.error(`[stream] ${videoId} chooseFormat başarısız:`, err);
+      return NextResponse.json(
+        { error: "Bu video için ses formatı bulunamadı", detail: String(err) },
+        { status: 404 }
+      );
+    }
 
-  const format = info.chooseFormat({ type: "audio", quality: "best", client: "IOS" });
-  if (!format) {
-    return NextResponse.json({ error: "Ses formatı bulunamadı" }, { status: 404 });
-  }
+    const range = parseRange(request.headers.get("range"));
 
-  const range = parseRange(request.headers.get("range"));
-
-  const stream = await info
-    .download({
+    const stream = await info.download({
       type: "audio",
       quality: "best",
       client: "IOS",
       range: range ? { start: range.start, end: range.end ?? (format.content_length ?? 0) - 1 } : undefined,
-    })
-    .catch(() => null);
-  if (!stream) {
-    return NextResponse.json({ error: "Ses akışı alınamadı" }, { status: 502 });
+    });
+
+    const headers = new Headers({
+      "Content-Type": format.mime_type?.split(";")[0] ?? "audio/webm",
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+    });
+
+    const total = format.content_length;
+    if (range && total) {
+      const end = range.end ?? total - 1;
+      headers.set("Content-Range", `bytes ${range.start}-${end}/${total}`);
+      headers.set("Content-Length", String(end - range.start + 1));
+      return new NextResponse(stream, { status: 206, headers });
+    }
+
+    if (total) headers.set("Content-Length", String(total));
+    return new NextResponse(stream, { status: 200, headers });
+  } catch (err) {
+    console.error(`[stream] ${videoId} beklenmeyen hata:`, err);
+    return NextResponse.json(
+      { error: "Ses akışı alınamadı", detail: String(err) },
+      { status: 502 }
+    );
   }
-
-  const headers = new Headers({
-    "Content-Type": format.mime_type?.split(";")[0] ?? "audio/webm",
-    "Accept-Ranges": "bytes",
-    "Cache-Control": "no-store",
-  });
-
-  const total = format.content_length;
-  if (range && total) {
-    const end = range.end ?? total - 1;
-    headers.set("Content-Range", `bytes ${range.start}-${end}/${total}`);
-    headers.set("Content-Length", String(end - range.start + 1));
-    return new NextResponse(stream, { status: 206, headers });
-  }
-
-  if (total) headers.set("Content-Length", String(total));
-  return new NextResponse(stream, { status: 200, headers });
 }
