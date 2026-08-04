@@ -42,3 +42,6 @@ next-env.d.ts
 
 .vercel
 .env*
+
+# YouTube InnerTube oturum açma bilgileri - sır, asla commit'leme
+.youtube-oauth.json

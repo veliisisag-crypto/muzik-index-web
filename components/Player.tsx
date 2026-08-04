@@ -1,10 +1,16 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { Track, recordPlay } from "@/lib/db";
+
+export interface PlayerTrack {
+  id: string;
+  title: string;
+  subtitle?: string;
+  file: File;
+}
 
 interface PlayerProps {
-  queue: Track[];
+  queue: PlayerTrack[];
   queueLabel?: string;
 }
 
@@ -48,20 +54,18 @@ export default function Player({ queue, queueLabel }: PlayerProps) {
   useEffect(() => {
     if (!current || !audioRef.current) return;
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
-    const url = URL.createObjectURL(current.blob);
+    const url = URL.createObjectURL(current.file);
     objectUrlRef.current = url;
     audioRef.current.src = url;
     audioRef.current.play().then(
       () => setIsPlaying(true),
       () => setIsPlaying(false)
     );
-    recordPlay(current.id);
 
     if ("mediaSession" in navigator) {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: current.title,
-        artist: current.artist || "Bilinmeyen sanatçı",
-        album: current.album || "",
+        artist: current.subtitle || "",
       });
     }
 
@@ -90,7 +94,7 @@ export default function Player({ queue, queueLabel }: PlayerProps) {
   if (queue.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-neutral-300 p-6 text-center text-neutral-400">
-        Henüz bir çalma listesi yok. Yukarıdan bir komut yaz.
+        Henüz bir çalma listesi yok. Aşağıdan bir şarkı seç.
       </div>
     );
   }
@@ -100,9 +104,9 @@ export default function Player({ queue, queueLabel }: PlayerProps) {
       {queueLabel && <div className="text-xs text-neutral-400">{queueLabel}</div>}
       <div>
         <div className="font-semibold text-lg truncate">{current?.title}</div>
-        <div className="text-sm text-neutral-500 truncate">
-          {current?.artist || "Bilinmeyen sanatçı"}
-        </div>
+        {current?.subtitle && (
+          <div className="text-sm text-neutral-500 truncate">{current.subtitle}</div>
+        )}
       </div>
       <audio
         ref={audioRef}

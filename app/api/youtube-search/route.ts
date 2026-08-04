@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
   url.searchParams.set("part", "snippet");
   url.searchParams.set("type", "video");
   url.searchParams.set("videoCategoryId", "10"); // Müzik kategorisi
-  url.searchParams.set("maxResults", "15");
+  url.searchParams.set("maxResults", "50");
   url.searchParams.set("q", q);
   url.searchParams.set("key", apiKey);
 

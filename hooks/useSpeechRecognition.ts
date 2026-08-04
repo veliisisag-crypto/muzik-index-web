@@ -1,8 +1,8 @@
 "use client";
 
-// Web Speech API'yi (tr-TR) sarmalayan küçük bir hook. CommandBox (kütüphane
-// komutları) ve Arama sayfası (YouTube sesli arama) aynı ses tanıma
-// mantığını kullanıyor, o yüzden burada tek yerde tutuluyor.
+// Web Speech API'yi (tr-TR) sarmalayan küçük bir hook. Çal sayfası (dosya adı
+// arama) ve Ara sayfası (YouTube arama) aynı ses tanıma mantığını
+// kullanıyor, o yüzden burada tek yerde tutuluyor.
 
 import { useRef, useState, useSyncExternalStore } from "react";
 
